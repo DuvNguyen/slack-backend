@@ -1,4 +1,12 @@
-import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn, Unique } from 'typeorm';
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  Unique,
+} from 'typeorm';
 import { Channel } from './channel.entity';
 
 export enum ChannelRole {
@@ -15,7 +23,9 @@ export class ChannelMember {
   @Column({ name: 'channel_id', type: 'uuid' })
   channelId!: string;
 
-  @ManyToOne(() => Channel, (channel) => channel.members, { onDelete: 'CASCADE' })
+  @ManyToOne(() => Channel, (channel) => channel.members, {
+    onDelete: 'CASCADE',
+  })
   @JoinColumn({ name: 'channel_id' })
   channel!: Channel;
 

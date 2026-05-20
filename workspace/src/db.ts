@@ -1,7 +1,9 @@
 import { Pool } from 'pg';
 
 const pool = new Pool({
-  connectionString: process.env.WORKSPACE_DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5434/workspace_db',
+  connectionString:
+    process.env.WORKSPACE_DATABASE_URL ??
+    'postgresql://postgres:postgres@localhost:5434/workspace_db',
 });
 
 export async function initWorkspaceDb() {

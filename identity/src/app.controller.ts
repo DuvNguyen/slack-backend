@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Headers, Patch, Post, UnauthorizedException } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Patch,
+  Post,
+  Query,
+  Redirect,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { AppService } from './app.service';
 
 @Controller('api/v1')
@@ -6,13 +16,44 @@ export class AppController {
   constructor(private readonly appService: AppService) {}
 
   @Post('auth/signup')
-  signup(@Body() body: { email: string; password: string; name?: string; username?: string }) {
-    return this.appService.signup(body.email, body.password, body.name, body.username);
+  signup(
+    @Body()
+    body: {
+      email: string;
+      password: string;
+      name?: string;
+      username?: string;
+    },
+  ) {
+    return this.appService.signup(
+      body.email,
+      body.password,
+      body.name,
+      body.username,
+    );
   }
 
   @Post('auth/signin')
   signin(@Body() body: { email: string; password: string }) {
     return this.appService.signin(body.email, body.password);
+  }
+
+  @Get('auth/google/start')
+  @Redirect()
+  googleStart(
+    @Query('next') next?: string,
+    @Query('invite_token') inviteToken?: string,
+  ) {
+    return { url: this.appService.buildGoogleAuthUrl(next, inviteToken) };
+  }
+
+  @Get('auth/google/callback')
+  @Redirect()
+  async googleCallback(
+    @Query('code') code?: string,
+    @Query('state') state?: string,
+  ) {
+    return { url: await this.appService.googleCallback(code, state) };
   }
 
   @Post('auth/refresh-token')
@@ -39,7 +80,8 @@ export class AppController {
   @Patch('users/me')
   updateMe(
     @Headers('x-user-id') userId: string | undefined,
-    @Body() body: {
+    @Body()
+    body: {
       name?: string;
       display_name?: string;
       avatar_url?: string;
@@ -54,14 +96,29 @@ export class AppController {
   }
 
   @Post('users/by-usernames')
-  byUsernames(@Headers('x-user-id') userId: string | undefined, @Body() body: { usernames: string[] }) {
+  byUsernames(
+    @Headers('x-user-id') userId: string | undefined,
+    @Body() body: { usernames: string[] },
+  ) {
     if (!userId) throw new UnauthorizedException('Missing x-user-id');
     return this.appService.getByUsernames(body.usernames ?? []);
   }
 
   @Post('users/by-ids')
-  byIds(@Headers('x-user-id') userId: string | undefined, @Body() body: { user_ids: string[] }) {
+  byIds(
+    @Headers('x-user-id') userId: string | undefined,
+    @Body() body: { user_ids: string[] },
+  ) {
     if (!userId) throw new UnauthorizedException('Missing x-user-id');
     return this.appService.getByIds(body.user_ids ?? []);
+  }
+
+  @Post('users/by-email')
+  byEmail(
+    @Headers('x-user-id') userId: string | undefined,
+    @Body() body: { emails: string[] },
+  ) {
+    if (!userId) throw new UnauthorizedException('Missing x-user-id');
+    return this.appService.getByEmails(body.emails ?? []);
   }
 }

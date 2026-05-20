@@ -8,6 +8,9 @@ async function bootstrap() {
   app.enableCors();
   const port = Number(process.env.PORT ?? 3001);
   await app.listen(port);
-  Logger.log(`Identity service started successfully on http://localhost:${port}`, 'Bootstrap');
+  Logger.log(
+    `Identity service started successfully on http://localhost:${port}`,
+    'Bootstrap',
+  );
 }
 bootstrap();

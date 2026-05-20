@@ -1,7 +1,9 @@
 import { Pool } from 'pg';
 
 const pool = new Pool({
-  connectionString: process.env.IDENTITY_DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5433/identity_db',
+  connectionString:
+    process.env.IDENTITY_DATABASE_URL ??
+    'postgresql://postgres:postgres@localhost:5433/identity_db',
 });
 
 export async function initIdentityDb() {

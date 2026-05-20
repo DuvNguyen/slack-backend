@@ -1,5 +1,12 @@
-import { Body, Controller, Get, Headers, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Patch, Post } from '@nestjs/common';
 import { AppService } from './app.service';
+
+type ProfilePatch = {
+  name?: string;
+  display_name?: string;
+  status_text?: string;
+  phone?: string;
+};
 
 @Controller('api')
 export class AppController {
@@ -34,5 +41,25 @@ export class AppController {
   @Get('conversations/direct/:workspaceId')
   listDirect(@Headers('x-user-id') userId: string | undefined, @Param('workspaceId') workspaceId: string) {
     return this.appService.listDirectConversations(userId, workspaceId);
+  }
+
+  @Get('profile/me')
+  me(@Headers('x-user-id') userId: string | undefined) {
+    return this.appService.getMyProfile(userId);
+  }
+
+  @Patch('profile/me')
+  updateMe(@Headers('x-user-id') userId: string | undefined, @Body() body: ProfilePatch) {
+    return this.appService.updateMyProfile(userId, body);
+  }
+
+  @Post('profile/me/status')
+  updateStatus(@Headers('x-user-id') userId: string | undefined, @Body() body: { status_text?: string }) {
+    return this.appService.updateMyProfile(userId, { status_text: body.status_text });
+  }
+
+  @Post('profile/me/avatar')
+  uploadAvatar(@Headers('x-user-id') userId: string | undefined, @Body() body: { data_url: string }) {
+    return this.appService.uploadMyAvatar(userId, body.data_url);
   }
 }

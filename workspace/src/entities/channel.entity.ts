@@ -1,4 +1,12 @@
-import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  JoinColumn,
+  ManyToOne,
+  OneToMany,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
 import { ChannelMember } from './channel-member.entity';
 import { Workspace } from './workspace.entity';
 
@@ -10,7 +18,9 @@ export class Channel {
   @Column({ name: 'workspace_id', type: 'uuid' })
   workspaceId!: string;
 
-  @ManyToOne(() => Workspace, (workspace) => workspace.channels, { onDelete: 'CASCADE' })
+  @ManyToOne(() => Workspace, (workspace) => workspace.channels, {
+    onDelete: 'CASCADE',
+  })
   @JoinColumn({ name: 'workspace_id' })
   workspace!: Workspace;
 

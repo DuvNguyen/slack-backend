@@ -1,4 +1,10 @@
-import { Column, CreateDateColumn, Entity, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  OneToMany,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
 import { RefreshToken } from './refresh-token.entity';
 
 export enum GlobalRole {
@@ -17,8 +23,8 @@ export class User {
   @Column({ type: 'text', unique: true, nullable: true })
   username!: string | null;
 
-  @Column({ name: 'password_hash', type: 'text' })
-  passwordHash!: string;
+  @Column({ name: 'password_hash', type: 'text', nullable: true })
+  passwordHash!: string | null;
 
   @Column({ type: 'text', nullable: true })
   name!: string | null;
@@ -44,6 +50,12 @@ export class User {
     default: GlobalRole.MEMBER,
   })
   role!: GlobalRole;
+
+  @Column({ name: 'auth_provider', type: 'text', default: 'local' })
+  authProvider!: string;
+
+  @Column({ name: 'email_verified_at', type: 'timestamptz', nullable: true })
+  emailVerifiedAt!: Date | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

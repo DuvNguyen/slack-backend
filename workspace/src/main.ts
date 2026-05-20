@@ -8,6 +8,9 @@ async function bootstrap() {
   app.enableCors();
   const port = Number(process.env.PORT ?? 3002);
   await app.listen(port);
-  Logger.log(`Workspace service started successfully on http://localhost:${port}`, 'Bootstrap');
+  Logger.log(
+    `Workspace service started successfully on http://localhost:${port}`,
+    'Bootstrap',
+  );
 }
 bootstrap();

@@ -10,7 +10,9 @@ import { RedisSessionService } from './redis-session.service';
   imports: [
     TypeOrmModule.forRoot({
       type: 'postgres',
-      url: process.env.IDENTITY_DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5433/identity_db',
+      url:
+        process.env.IDENTITY_DATABASE_URL ??
+        'postgresql://postgres:postgres@localhost:5433/identity_db',
       entities: [User, RefreshToken],
       synchronize: true,
     }),

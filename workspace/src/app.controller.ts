@@ -1,0 +1,101 @@
+import { Body, Controller, Delete, Get, Headers, Param, Patch, Post } from '@nestjs/common';
+import { AppService } from './app.service';
+
+@Controller('api/v1')
+export class AppController {
+  constructor(private readonly appService: AppService) {}
+
+  @Post('workspaces')
+  createWorkspace(@Headers('x-user-id') userId: string | undefined, @Body() body: { name: string }) {
+    return this.appService.createWorkspace(userId, body.name);
+  }
+
+  @Get('workspaces/mine')
+  mine(@Headers('x-user-id') userId: string | undefined) {
+    return this.appService.listMine(userId);
+  }
+
+  @Get('workspaces/:workspaceId/members')
+  members(@Headers('x-user-id') userId: string | undefined, @Param('workspaceId') workspaceId: string) {
+    return this.appService.listMembers(userId, workspaceId);
+  }
+
+  @Post('workspaces/:workspaceId/invite-usernames')
+  inviteByUsername(
+    @Headers('x-user-id') userId: string | undefined,
+    @Param('workspaceId') workspaceId: string,
+    @Body() body: { usernames: string[] },
+  ) {
+    return this.appService.inviteByUsernames(userId, workspaceId, body.usernames ?? []);
+  }
+
+  @Post('channels/workspaces/:workspaceId')
+  createChannel(
+    @Headers('x-user-id') userId: string | undefined,
+    @Param('workspaceId') workspaceId: string,
+    @Body() body: { name: string },
+  ) {
+    return this.appService.createChannel(userId, workspaceId, body.name);
+  }
+
+  @Get('channels/workspace/:workspaceId/:channelId')
+  channelDetail(
+    @Headers('x-user-id') userId: string | undefined,
+    @Param('workspaceId') workspaceId: string,
+    @Param('channelId') channelId: string,
+  ) {
+    return this.appService.channelDetail(userId, workspaceId, channelId);
+  }
+
+  @Patch('channels/workspace/:workspaceId/:channelId')
+  updateChannel(
+    @Headers('x-user-id') userId: string | undefined,
+    @Param('workspaceId') workspaceId: string,
+    @Param('channelId') channelId: string,
+    @Body() body: { name?: string },
+  ) {
+    return this.appService.updateChannel(userId, workspaceId, channelId, body.name);
+  }
+
+  @Get('channels/workspace/:workspaceId/:channelId/members')
+  channelMembers(
+    @Headers('x-user-id') userId: string | undefined,
+    @Param('workspaceId') workspaceId: string,
+    @Param('channelId') channelId: string,
+  ) {
+    return this.appService.channelMembers(userId, workspaceId, channelId);
+  }
+
+  @Delete('channels/workspace/:workspaceId/:channelId/members/:targetUserId')
+  kickMember(
+    @Headers('x-user-id') userId: string | undefined,
+    @Param('workspaceId') workspaceId: string,
+    @Param('channelId') channelId: string,
+    @Param('targetUserId') targetUserId: string,
+  ) {
+    return this.appService.kickMember(userId, workspaceId, channelId, targetUserId);
+  }
+
+  @Post('channels/workspace/:workspaceId/:channelId/join')
+  join(
+    @Headers('x-user-id') userId: string | undefined,
+    @Param('workspaceId') workspaceId: string,
+    @Param('channelId') channelId: string,
+  ) {
+    return this.appService.joinChannel(userId, workspaceId, channelId);
+  }
+
+  @Delete('channels/workspace/:workspaceId/:channelId/leave')
+  leave(
+    @Headers('x-user-id') userId: string | undefined,
+    @Param('workspaceId') workspaceId: string,
+    @Param('channelId') channelId: string,
+  ) {
+    return this.appService.leaveChannel(userId, workspaceId, channelId);
+  }
+
+  @Get('workspaces/:workspaceId/sidebar/channels')
+  sidebar(@Headers('x-user-id') userId: string | undefined, @Param('workspaceId') workspaceId: string) {
+    return this.appService.sidebarChannels(userId, workspaceId);
+  }
+}

@@ -3,6 +3,20 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import * as jwt from 'jsonwebtoken';
+import type { Express, NextFunction, Request, Response } from 'express';
+import type { IncomingMessage, Server } from 'node:http';
+import type { Duplex } from 'node:stream';
+
+const identityTarget =
+  process.env.IDENTITY_INTERNAL_URL ?? 'http://localhost:3001';
+const workspaceTarget =
+  process.env.WORKSPACE_INTERNAL_URL ?? 'http://localhost:3002';
+const chatTarget = process.env.CHAT_INTERNAL_URL ?? 'http://localhost:3003';
+
+interface AccessTokenPayload {
+  sub?: string;
+  role?: string;
+}
 
 function parseAuthClaims(
   authHeader?: string,
@@ -16,7 +30,7 @@ function parseAuthClaims(
     const payload = jwt.verify(
       token,
       process.env.JWT_SECRET ?? 'dev-secret-change-me',
-    ) as any;
+    ) as AccessTokenPayload;
     if (!payload?.sub) {
       return null;
     }
@@ -28,7 +42,7 @@ function parseAuthClaims(
 
 async function validateAccessTokenViaIdentity(token: string) {
   const res = await fetch(
-    'http://localhost:3001/api/v1/auth/validate-access-token',
+    `${identityTarget}/api/v1/auth/validate-access-token`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -42,10 +56,12 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   app.enableCors();
 
-  const instance = app.getHttpAdapter().getInstance();
+  const instance = app.getHttpAdapter().getInstance() as unknown as Express;
 
-  instance.use(async (req: any, res: any, next: any) => {
-    const isPublicIdentity = req.path.startsWith('/api/identity/public') || req.path.startsWith('/api/identity/auth');
+  instance.use(async (req: Request, res: Response, next: NextFunction) => {
+    const isPublicIdentity =
+      req.path.startsWith('/api/identity/public') ||
+      req.path.startsWith('/api/identity/auth');
     const isPublicWorkspaceInvitation =
       req.method === 'GET' &&
       req.path.startsWith('/api/ws/invitations/public/');
@@ -85,16 +101,20 @@ async function bootstrap() {
   instance.use(
     '/api/identity',
     createProxyMiddleware({
-      target: 'http://localhost:3001',
+      target: identityTarget,
       changeOrigin: true,
-      pathRewrite: { '^/public': '/api/v1/auth', '^/secure': '/api/v1', '^/auth': '/api/v1/auth' },
+      pathRewrite: {
+        '^/public': '/api/v1/auth',
+        '^/secure': '/api/v1',
+        '^/auth': '/api/v1/auth',
+      },
     }),
   );
 
   instance.use(
     '/api/ws',
     createProxyMiddleware({
-      target: 'http://localhost:3002',
+      target: workspaceTarget,
       changeOrigin: true,
       pathRewrite: (path) => `/api/v1${path}`,
     }),
@@ -103,17 +123,56 @@ async function bootstrap() {
   instance.use(
     '/api/chat',
     createProxyMiddleware({
-      target: 'http://localhost:3003',
+      target: chatTarget,
       changeOrigin: true,
       pathRewrite: (path) => `/api${path}`,
     }),
   );
 
+  // WebSocket proxy — forward Socket.IO connections to Chat Service
+  instance.use(
+    '/socket.io',
+    createProxyMiddleware({
+      target: chatTarget,
+      changeOrigin: true,
+      ws: true,
+    }),
+  );
+
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port);
+
+  // Upgrade HTTP server to handle WebSocket connections
+  const httpServer = app.getHttpServer() as unknown as Server;
+  const wsProxy = createProxyMiddleware({
+    target: chatTarget,
+    changeOrigin: true,
+    ws: true,
+  });
+  httpServer.on(
+    'upgrade',
+    (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+      if (req.url?.startsWith('/socket.io')) {
+        (
+          wsProxy as unknown as {
+            upgrade: (
+              req: IncomingMessage,
+              socket: Duplex,
+              head: Buffer,
+            ) => void;
+          }
+        ).upgrade(req, socket, head);
+      }
+    },
+  );
+
   Logger.log(
     `Gateway started successfully on http://localhost:${port}`,
     'Bootstrap',
   );
+  Logger.log(
+    'WebSocket proxy active — /socket.io → Chat Service (3003)',
+    'Bootstrap',
+  );
 }
-bootstrap();
+void bootstrap();

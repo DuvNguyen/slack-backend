@@ -7,6 +7,8 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes } from 'crypto';
 import { In, Repository } from 'typeorm';
+import * as nodemailer from 'nodemailer';
+import { getInvitationEmailHtml } from './templates/invitation.template';
 import { ChannelMember, ChannelRole } from './entities/channel-member.entity';
 import { Channel } from './entities/channel.entity';
 import {
@@ -131,8 +133,46 @@ export class AppService {
     inviteLink: string,
     workspaceName: string,
   ) {
+    const smtpHost = process.env.SMTP_HOST;
+    const smtpPort = process.env.SMTP_PORT
+      ? Number(process.env.SMTP_PORT)
+      : 587;
+    const smtpUser = process.env.SMTP_USER;
+    const smtpPass = process.env.SMTP_PASS;
+    const fromEmail = process.env.INVITE_FROM_EMAIL || smtpUser;
+
+    const emailHtml = getInvitationEmailHtml(workspaceName, inviteLink);
+
+    if (smtpHost && smtpUser && smtpPass) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port: smtpPort,
+          secure: smtpPort === 465,
+          auth: {
+            user: smtpUser,
+            pass: smtpPass,
+          },
+        });
+
+        await transporter.sendMail({
+          from: fromEmail,
+          to: email,
+          subject: `You're invited to join ${workspaceName}`,
+          html: emailHtml,
+        });
+
+        console.log(`[invite-email] Sent via SMTP to ${email}`);
+        return;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(
+          `[invite-email] SMTP failed: ${msg}. Trying Resend fallback...`,
+        );
+      }
+    }
+
     const resendApiKey = process.env.RESEND_API_KEY;
-    const fromEmail = process.env.INVITE_FROM_EMAIL;
 
     if (!resendApiKey || !fromEmail) {
       // Dev fallback: keep log for manual testing.
@@ -142,19 +182,25 @@ export class AppService {
       return;
     }
 
-    await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [email],
-        subject: `You're invited to join ${workspaceName}`,
-        html: `<p>You have been invited to join <strong>${workspaceName}</strong>.</p><p><a href="${inviteLink}">Accept invitation</a></p>`,
-      }),
-    });
+    try {
+      await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [email],
+          subject: `You're invited to join ${workspaceName}`,
+          html: emailHtml,
+        }),
+      });
+      console.log(`[invite-email] Sent via Resend to ${email}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[invite-email] Resend failed: ${msg}`);
+    }
   }
 
   async createWorkspace(userId: string | undefined, name: string) {
@@ -452,6 +498,25 @@ export class AppService {
           role: invitation.role,
         }),
       );
+
+      // Add user to all public channels in this workspace (e.g. general)
+      const publicChannels = await this.channelRepo.find({
+        where: { workspaceId: invitation.workspaceId, isPrivate: false },
+      });
+      for (const channel of publicChannels) {
+        const alreadyInChannel = await this.channelMemberRepo.findOne({
+          where: { channelId: channel.id, userId: uid },
+        });
+        if (!alreadyInChannel) {
+          await this.channelMemberRepo.save(
+            this.channelMemberRepo.create({
+              channelId: channel.id,
+              userId: uid,
+              role: ChannelRole.MEMBER,
+            }),
+          );
+        }
+      }
     }
 
     invitation.status = WorkspaceInvitationStatus.ACCEPTED;
@@ -467,6 +532,7 @@ export class AppService {
     workspaceId: string,
     name: string,
     isPrivate = false,
+    memberIds: string[] = [],
   ) {
     const uid = this.requireUser(userId);
     const member = await this.ensureWorkspaceMember(uid, workspaceId);
@@ -478,12 +544,29 @@ export class AppService {
     const channel = await this.channelRepo.save(
       this.channelRepo.create({ workspaceId, name, isPrivate, createdBy: uid }),
     );
+    const workspaceMembers = await this.workspaceMemberRepo.find({
+      where: { workspaceId },
+    });
+    const workspaceMemberIds = new Set(
+      workspaceMembers.map((row) => row.userId),
+    );
+    const selectedMemberIds = new Set(
+      memberIds.filter((memberId) => workspaceMemberIds.has(memberId)),
+    );
+    selectedMemberIds.add(uid);
+
+    const channelMembers = isPrivate
+      ? Array.from(selectedMemberIds)
+      : Array.from(workspaceMemberIds);
+
     await this.channelMemberRepo.save(
-      this.channelMemberRepo.create({
-        channelId: channel.id,
-        userId: uid,
-        role: ChannelRole.OWNER,
-      }),
+      channelMembers.map((memberId) =>
+        this.channelMemberRepo.create({
+          channelId: channel.id,
+          userId: memberId,
+          role: memberId === uid ? ChannelRole.OWNER : ChannelRole.MEMBER,
+        }),
+      ),
     );
 
     return {
@@ -566,6 +649,53 @@ export class AppService {
     };
   }
 
+  async inviteToChannelByUserIds(
+    userId: string | undefined,
+    workspaceId: string,
+    channelId: string,
+    userIds: string[],
+  ) {
+    const uid = this.requireUser(userId);
+    const wsMember = await this.ensureWorkspaceMember(uid, workspaceId);
+    if (![WorkspaceRole.OWNER, WorkspaceRole.ADMIN].includes(wsMember.role)) {
+      throw new ForbiddenException(
+        'Only OWNER/ADMIN can invite channel members',
+      );
+    }
+
+    const channel = await this.channelRepo.findOne({
+      where: { id: channelId, workspaceId },
+    });
+    if (!channel) return { ok: false, message: 'Channel not found' };
+
+    const normalized = Array.from(new Set(userIds.filter(Boolean)));
+    if (normalized.length === 0) return { ok: true, added: [] };
+
+    const workspaceMembers = await this.workspaceMemberRepo.find({
+      where: { workspaceId, userId: In(normalized) },
+    });
+    const allowedIds = workspaceMembers.map((member) => member.userId);
+    if (allowedIds.length === 0) return { ok: true, added: [] };
+
+    const existing = await this.channelMemberRepo.find({
+      where: { channelId, userId: In(allowedIds) },
+    });
+    const existingSet = new Set(existing.map((member) => member.userId));
+    const toCreate = allowedIds
+      .filter((targetUserId) => !existingSet.has(targetUserId))
+      .map((targetUserId) =>
+        this.channelMemberRepo.create({
+          channelId,
+          userId: targetUserId,
+          role: ChannelRole.MEMBER,
+        }),
+      );
+
+    if (toCreate.length) await this.channelMemberRepo.save(toCreate);
+
+    return { ok: true, added: toCreate.map((member) => member.userId) };
+  }
+
   async channelDetail(
     userId: string | undefined,
     workspaceId: string,
@@ -596,6 +726,7 @@ export class AppService {
     workspaceId: string,
     channelId: string,
     name?: string,
+    isPrivate?: boolean,
   ) {
     const uid = this.requireUser(userId);
     const wsMember = await this.ensureWorkspaceMember(uid, workspaceId);
@@ -610,8 +741,31 @@ export class AppService {
 
     if (typeof name === 'string' && name.trim()) {
       channel.name = name.trim();
-      await this.channelRepo.save(channel);
     }
+    if (typeof isPrivate === 'boolean' && channel.isPrivate !== isPrivate) {
+      channel.isPrivate = isPrivate;
+      if (!isPrivate) {
+        const workspaceMembers = await this.workspaceMemberRepo.find({
+          where: { workspaceId },
+        });
+        const existing = await this.channelMemberRepo.find({
+          where: { channelId },
+        });
+        const existingSet = new Set(existing.map((row) => row.userId));
+        const missingMembers = workspaceMembers
+          .filter((row) => !existingSet.has(row.userId))
+          .map((row) =>
+            this.channelMemberRepo.create({
+              channelId,
+              userId: row.userId,
+              role: ChannelRole.MEMBER,
+            }),
+          );
+        if (missingMembers.length)
+          await this.channelMemberRepo.save(missingMembers);
+      }
+    }
+    await this.channelRepo.save(channel);
 
     return {
       ok: true,
@@ -619,6 +773,7 @@ export class AppService {
         id: channel.id,
         name: channel.name,
         workspace_id: channel.workspaceId,
+        is_private: channel.isPrivate,
       },
     };
   }
@@ -636,10 +791,30 @@ export class AppService {
     });
     if (!channel) return { ok: false, message: 'Channel not found' };
 
-    const members = await this.channelMemberRepo.find({
+    const explicitMembers = await this.channelMemberRepo.find({
       where: { channelId },
       order: { createdAt: 'ASC' },
     });
+    const members = channel.isPrivate
+      ? explicitMembers
+      : (
+          await this.workspaceMemberRepo.find({
+            where: { workspaceId },
+            order: { createdAt: 'ASC' },
+          })
+        ).map((workspaceMember) => {
+          const explicit = explicitMembers.find(
+            (member) => member.userId === workspaceMember.userId,
+          );
+          return (
+            explicit ??
+            this.channelMemberRepo.create({
+              channelId,
+              userId: workspaceMember.userId,
+              role: ChannelRole.MEMBER,
+            })
+          );
+        });
     const users = await this.resolveUsersByIds(
       uid,
       members.map((m) => m.userId),
@@ -730,15 +905,26 @@ export class AppService {
 
   async sidebarChannels(userId: string | undefined, workspaceId: string) {
     const uid = this.requireUser(userId);
+    await this.ensureWorkspaceMember(uid, workspaceId);
     const members = await this.channelMemberRepo.find({
       where: { userId: uid },
       relations: { channel: true },
       order: { createdAt: 'ASC' },
     });
+    const publicChannels = await this.channelRepo.find({
+      where: { workspaceId, isPrivate: false },
+      order: { createdAt: 'ASC' },
+    });
 
-    const channels = members
-      .map((m) => m.channel)
-      .filter((c) => c.workspaceId === workspaceId)
+    const channelMap = new Map<string, Channel>();
+    publicChannels.forEach((channel) => channelMap.set(channel.id, channel));
+    members
+      .map((member) => member.channel)
+      .filter((channel) => channel.workspaceId === workspaceId)
+      .forEach((channel) => channelMap.set(channel.id, channel));
+
+    const channels = Array.from(channelMap.values())
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .map((c) => ({
         id: c.id,
         name: c.name,

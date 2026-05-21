@@ -80,13 +80,14 @@ export class AppController {
   createChannel(
     @Headers('x-user-id') userId: string | undefined,
     @Param('workspaceId') workspaceId: string,
-    @Body() body: { name: string; isPrivate?: boolean },
+    @Body() body: { name: string; isPrivate?: boolean; memberIds?: string[] },
   ) {
     return this.appService.createChannel(
       userId,
       workspaceId,
       body.name,
       body.isPrivate ?? false,
+      body.memberIds ?? [],
     );
   }
 
@@ -105,6 +106,21 @@ export class AppController {
     );
   }
 
+  @Post('channels/workspace/:workspaceId/:channelId/invite-users')
+  inviteChannelMembersByUserId(
+    @Headers('x-user-id') userId: string | undefined,
+    @Param('workspaceId') workspaceId: string,
+    @Param('channelId') channelId: string,
+    @Body() body: { userIds: string[] },
+  ) {
+    return this.appService.inviteToChannelByUserIds(
+      userId,
+      workspaceId,
+      channelId,
+      body.userIds ?? [],
+    );
+  }
+
   @Get('channels/workspace/:workspaceId/:channelId')
   channelDetail(
     @Headers('x-user-id') userId: string | undefined,
@@ -119,13 +135,14 @@ export class AppController {
     @Headers('x-user-id') userId: string | undefined,
     @Param('workspaceId') workspaceId: string,
     @Param('channelId') channelId: string,
-    @Body() body: { name?: string },
+    @Body() body: { name?: string; isPrivate?: boolean },
   ) {
     return this.appService.updateChannel(
       userId,
       workspaceId,
       channelId,
       body.name,
+      body.isPrivate,
     );
   }
 

@@ -1,4 +1,9 @@
-import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
 
 export enum MessageType {
   TEXT = 'TEXT',
@@ -23,7 +28,12 @@ export class Message {
   @Column({ type: 'text' })
   content!: string;
 
-  @Column({ name: 'message_type', type: 'enum', enum: MessageType, default: MessageType.TEXT })
+  @Column({
+    name: 'message_type',
+    type: 'enum',
+    enum: MessageType,
+    default: MessageType.TEXT,
+  })
   messageType!: MessageType;
 
   @Column({ name: 'image_url', type: 'text', nullable: true })

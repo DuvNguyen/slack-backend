@@ -1,12 +1,14 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { createClient } from 'redis';
 
+type RedisClient = ReturnType<typeof createClient>;
+
 @Injectable()
 export class RedisSessionService implements OnModuleDestroy {
-  private client: any = null;
-  private connecting: Promise<any> | null = null;
+  private client: RedisClient | null = null;
+  private connecting: Promise<RedisClient> | null = null;
 
-  private async getClient() {
+  private async getClient(): Promise<RedisClient> {
     if (this.client?.isOpen) return this.client;
     if (!this.connecting) {
       const url = process.env.REDIS_URL ?? 'redis://localhost:6379';

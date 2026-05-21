@@ -1,7 +1,9 @@
 import { Pool } from 'pg';
 
 const pool = new Pool({
-  connectionString: process.env.CHAT_DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5435/chat_db',
+  connectionString:
+    process.env.CHAT_DATABASE_URL ??
+    'postgresql://postgres:postgres@localhost:5435/chat_db',
 });
 
 export async function initChatDb() {

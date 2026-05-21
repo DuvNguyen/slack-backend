@@ -1,9 +1,15 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { createHash } from 'crypto';
 import { DirectConversationMember } from './entities/direct-conversation-member.entity';
 import { DirectConversation } from './entities/direct-conversation.entity';
+import { MessageReaction } from './entities/message-reaction.entity';
 import { Message, MessageType } from './entities/message.entity';
 
 type ProfilePatch = {
@@ -13,11 +19,21 @@ type ProfilePatch = {
   phone?: string;
 };
 
+type ReactionSummary = {
+  emoji: string;
+  count: number;
+  reacted_by_me: boolean;
+};
+
 @Injectable()
 export class AppService {
   constructor(
-    @InjectRepository(Message) private readonly messageRepo: Repository<Message>,
-    @InjectRepository(DirectConversation) private readonly conversationRepo: Repository<DirectConversation>,
+    @InjectRepository(Message)
+    private readonly messageRepo: Repository<Message>,
+    @InjectRepository(MessageReaction)
+    private readonly reactionRepo: Repository<MessageReaction>,
+    @InjectRepository(DirectConversation)
+    private readonly conversationRepo: Repository<DirectConversation>,
     @InjectRepository(DirectConversationMember)
     private readonly conversationMemberRepo: Repository<DirectConversationMember>,
   ) {}
@@ -31,16 +47,62 @@ export class AppService {
     return process.env.IDENTITY_INTERNAL_URL ?? 'http://localhost:3001';
   }
 
-  private async patchIdentityUser(userId: string, body: Record<string, unknown>) {
+  private async reactionSummaries(
+    messageIds: string[],
+    currentUserId: string,
+  ): Promise<Map<string, ReactionSummary[]>> {
+    const map = new Map<string, ReactionSummary[]>();
+    if (messageIds.length === 0) return map;
+
+    const reactions = await this.reactionRepo
+      .createQueryBuilder('reaction')
+      .where('reaction.message_id IN (:...messageIds)', { messageIds })
+      .orderBy('reaction.created_at', 'ASC')
+      .getMany();
+
+    const grouped = new Map<string, Map<string, Set<string>>>();
+    reactions.forEach((reaction) => {
+      const messageMap =
+        grouped.get(reaction.messageId) ?? new Map<string, Set<string>>();
+      const users = messageMap.get(reaction.emoji) ?? new Set<string>();
+      users.add(reaction.userId);
+      messageMap.set(reaction.emoji, users);
+      grouped.set(reaction.messageId, messageMap);
+    });
+
+    grouped.forEach((emojiMap, messageId) => {
+      map.set(
+        messageId,
+        Array.from(emojiMap.entries()).map(([emoji, users]) => ({
+          emoji,
+          count: users.size,
+          reacted_by_me: users.has(currentUserId),
+        })),
+      );
+    });
+
+    return map;
+  }
+
+  private async patchIdentityUser(
+    userId: string,
+    body: Record<string, unknown>,
+  ) {
     const res = await fetch(`${this.identityBase()}/api/v1/users/me`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'x-user-id': userId },
       body: JSON.stringify(body),
     });
 
-    const data = (await res.json()) as { ok?: boolean; message?: string; user?: unknown };
+    const data = (await res.json()) as {
+      ok?: boolean;
+      message?: string;
+      user?: unknown;
+    };
     if (!res.ok) {
-      throw new UnauthorizedException(data?.message ?? 'Failed to update profile');
+      throw new UnauthorizedException(
+        data?.message ?? 'Failed to update profile',
+      );
     }
     return data;
   }
@@ -52,9 +114,15 @@ export class AppService {
       headers: { 'x-user-id': uid },
     });
 
-    const data = (await res.json()) as { ok?: boolean; user?: unknown; message?: string };
+    const data = (await res.json()) as {
+      ok?: boolean;
+      user?: unknown;
+      message?: string;
+    };
     if (!res.ok) {
-      throw new UnauthorizedException(data?.message ?? 'Failed to fetch profile');
+      throw new UnauthorizedException(
+        data?.message ?? 'Failed to fetch profile',
+      );
     }
 
     return data;
@@ -96,14 +164,23 @@ export class AppService {
     form.append('api_key', apiKey);
     form.append('signature', signature);
 
-    const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
-      method: 'POST',
-      body: form,
-    });
+    const res = await fetch(
+      `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
+      {
+        method: 'POST',
+        body: form,
+      },
+    );
 
-    const data = (await res.json()) as { secure_url?: string; public_id?: string; error?: { message?: string } };
+    const data = (await res.json()) as {
+      secure_url?: string;
+      public_id?: string;
+      error?: { message?: string };
+    };
     if (!res.ok || !data.secure_url || !data.public_id) {
-      throw new UnauthorizedException(data?.error?.message ?? 'Avatar upload failed');
+      throw new UnauthorizedException(
+        data?.error?.message ?? 'Avatar upload failed',
+      );
     }
 
     return { avatarUrl: data.secure_url, avatarPublicId: data.public_id };
@@ -124,7 +201,11 @@ export class AppService {
     };
   }
 
-  async openDirectConversation(userId: string | undefined, workspaceId: string, peerUserId: string) {
+  async openDirectConversation(
+    userId: string | undefined,
+    workspaceId: string,
+    peerUserId: string,
+  ) {
     const uid = this.requireUser(userId);
     const isSelf = peerUserId === uid;
 
@@ -136,33 +217,60 @@ export class AppService {
       .getMany();
 
     for (const row of mine) {
-      const members = await this.conversationMemberRepo.find({ where: { conversationId: row.conversationId } });
+      const members = await this.conversationMemberRepo.find({
+        where: { conversationId: row.conversationId },
+      });
       const ids = new Set(members.map((m) => m.userId));
 
       if (isSelf) {
         if (ids.size === 1 && ids.has(uid)) {
-          return { ok: true, conversation: { id: row.conversationId, workspace_id: workspaceId } };
+          return {
+            ok: true,
+            conversation: { id: row.conversationId, workspace_id: workspaceId },
+          };
         }
       } else if (ids.has(uid) && ids.has(peerUserId) && ids.size === 2) {
-        return { ok: true, conversation: { id: row.conversationId, workspace_id: workspaceId } };
+        return {
+          ok: true,
+          conversation: { id: row.conversationId, workspace_id: workspaceId },
+        };
       }
     }
 
-    const conv = await this.conversationRepo.save(this.conversationRepo.create({ workspaceId, createdBy: uid }));
+    const conv = await this.conversationRepo.save(
+      this.conversationRepo.create({ workspaceId, createdBy: uid }),
+    );
 
     if (isSelf) {
-      await this.conversationMemberRepo.save(this.conversationMemberRepo.create({ conversationId: conv.id, userId: uid }));
+      await this.conversationMemberRepo.save(
+        this.conversationMemberRepo.create({
+          conversationId: conv.id,
+          userId: uid,
+        }),
+      );
     } else {
       await this.conversationMemberRepo.save([
-        this.conversationMemberRepo.create({ conversationId: conv.id, userId: uid }),
-        this.conversationMemberRepo.create({ conversationId: conv.id, userId: peerUserId }),
+        this.conversationMemberRepo.create({
+          conversationId: conv.id,
+          userId: uid,
+        }),
+        this.conversationMemberRepo.create({
+          conversationId: conv.id,
+          userId: peerUserId,
+        }),
       ]);
     }
 
-    return { ok: true, conversation: { id: conv.id, workspace_id: conv.workspaceId } };
+    return {
+      ok: true,
+      conversation: { id: conv.id, workspace_id: conv.workspaceId },
+    };
   }
 
-  async listDirectConversations(userId: string | undefined, workspaceId: string) {
+  async listDirectConversations(
+    userId: string | undefined,
+    workspaceId: string,
+  ) {
     const uid = this.requireUser(userId);
     const mine = await this.conversationMemberRepo
       .createQueryBuilder('member')
@@ -172,19 +280,35 @@ export class AppService {
       .orderBy('member.created_at', 'ASC')
       .getMany();
 
-    const items = [] as Array<{ id: string; workspace_id: string; peer_user_id: string | null }>;
+    const items = [] as Array<{
+      id: string;
+      workspace_id: string;
+      peer_user_id: string | null;
+    }>;
     for (const item of mine) {
-      const members = await this.conversationMemberRepo.find({ where: { conversationId: item.conversationId } });
+      const members = await this.conversationMemberRepo.find({
+        where: { conversationId: item.conversationId },
+      });
       const peer = members.find((m) => m.userId !== uid);
-      items.push({ id: item.conversationId, workspace_id: workspaceId, peer_user_id: peer?.userId ?? uid });
+      items.push({
+        id: item.conversationId,
+        workspace_id: workspaceId,
+        peer_user_id: peer?.userId ?? uid,
+      });
     }
 
     return { ok: true, conversations: items };
   }
 
-  async sendMessage(userId: string | undefined, channelId: string | undefined, conversationId: string | undefined, content: string) {
+  async sendMessage(
+    userId: string | undefined,
+    channelId: string | undefined,
+    conversationId: string | undefined,
+    content: string,
+  ) {
     const uid = this.requireUser(userId);
-    if (!channelId && !conversationId) throw new UnauthorizedException('Missing target');
+    if (!channelId && !conversationId)
+      throw new UnauthorizedException('Missing target');
 
     const message = await this.messageRepo.save(
       this.messageRepo.create({
@@ -205,14 +329,117 @@ export class AppService {
         user_id: message.userId,
         content: message.content,
         created_at: message.createdAt,
+        is_edited: message.isEdited,
       },
     };
   }
 
-  async getMessages(userId: string | undefined, target: { channelId?: string; conversationId?: string }) {
-    this.requireUser(userId);
-    const where = target.channelId ? { channelId: target.channelId } : { conversationId: target.conversationId };
-    const items = await this.messageRepo.find({ where, order: { createdAt: 'ASC' }, take: 200 });
+  async editMessage(
+    userId: string | undefined,
+    messageId: string,
+    content: string,
+  ) {
+    const uid = this.requireUser(userId);
+    const trimmed = content.trim();
+    if (!trimmed) {
+      throw new ForbiddenException('Message content cannot be empty');
+    }
+
+    const message = await this.messageRepo.findOne({
+      where: { id: messageId },
+    });
+    if (!message) {
+      throw new NotFoundException('Message not found');
+    }
+    if (message.userId !== uid) {
+      throw new ForbiddenException('You can only edit your own messages');
+    }
+
+    const tenMinutesMs = 10 * 60 * 1000;
+    const ageMs = Date.now() - message.createdAt.getTime();
+    if (ageMs > tenMinutesMs) {
+      throw new ForbiddenException(
+        'Message can only be edited within 10 minutes',
+      );
+    }
+
+    message.content = trimmed;
+    message.isEdited = true;
+    const saved = await this.messageRepo.save(message);
+
+    return {
+      ok: true,
+      message: {
+        id: saved.id,
+        channel_id: saved.channelId,
+        conversation_id: saved.conversationId,
+        user_id: saved.userId,
+        content: saved.content,
+        created_at: saved.createdAt,
+        is_edited: saved.isEdited,
+      },
+    };
+  }
+
+  async toggleReaction(
+    userId: string | undefined,
+    messageId: string,
+    emoji: string,
+  ) {
+    const uid = this.requireUser(userId);
+    const normalizedEmoji = emoji.trim();
+    if (!normalizedEmoji) {
+      throw new ForbiddenException('Reaction emoji is required');
+    }
+
+    const message = await this.messageRepo.findOne({
+      where: { id: messageId },
+    });
+    if (!message) {
+      throw new NotFoundException('Message not found');
+    }
+
+    const existing = await this.reactionRepo.findOne({
+      where: { messageId, userId: uid, emoji: normalizedEmoji },
+    });
+
+    if (existing) {
+      await this.reactionRepo.delete({ id: existing.id });
+    } else {
+      await this.reactionRepo.save(
+        this.reactionRepo.create({
+          messageId,
+          userId: uid,
+          emoji: normalizedEmoji,
+        }),
+      );
+    }
+
+    const summaries = await this.reactionSummaries([messageId], uid);
+    return {
+      ok: true,
+      message_id: messageId,
+      reactions: summaries.get(messageId) ?? [],
+    };
+  }
+
+  async getMessages(
+    userId: string | undefined,
+    target: { channelId?: string; conversationId?: string },
+  ) {
+    const uid = this.requireUser(userId);
+    const where = target.channelId
+      ? { channelId: target.channelId }
+      : { conversationId: target.conversationId };
+    const items = await this.messageRepo.find({
+      where,
+      order: { createdAt: 'ASC' },
+      take: 200,
+    });
+    const reactionsByMessage = await this.reactionSummaries(
+      items.map((item) => item.id),
+      uid,
+    );
     return {
       ok: true,
       messages: items.map((m) => ({
@@ -222,6 +449,8 @@ export class AppService {
         user_id: m.userId,
         content: m.content,
         created_at: m.createdAt,
+        is_edited: m.isEdited,
+        reactions: reactionsByMessage.get(m.id) ?? [],
       })),
     };
   }

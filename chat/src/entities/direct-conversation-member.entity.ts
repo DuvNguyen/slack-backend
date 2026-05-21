@@ -1,4 +1,12 @@
-import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn, Unique } from 'typeorm';
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  Unique,
+} from 'typeorm';
 import { DirectConversation } from './direct-conversation.entity';
 
 @Entity('direct_conversation_members')
@@ -10,7 +18,9 @@ export class DirectConversationMember {
   @Column({ name: 'conversation_id', type: 'uuid' })
   conversationId!: string;
 
-  @ManyToOne(() => DirectConversation, (conversation) => conversation.members, { onDelete: 'CASCADE' })
+  @ManyToOne(() => DirectConversation, (conversation) => conversation.members, {
+    onDelete: 'CASCADE',
+  })
   @JoinColumn({ name: 'conversation_id' })
   conversation!: DirectConversation;
 

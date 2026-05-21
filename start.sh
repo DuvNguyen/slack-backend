@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVICES=("identity" "workspace" "chat" "gateway")
 PORTS=(3000 3001 3002 3003)
-DB_PORTS=(5433 5434 5435 6379)
+DB_PORTS=(5433 5434 5435 6379 9092)
 PIDS=()
 NGROK_PID=""
 ENABLE_NGROK="${ENABLE_NGROK:-0}"
@@ -94,7 +94,7 @@ done
 
 if command -v docker >/dev/null 2>&1; then
   log "Starting infrastructure containers (Postgres + Redis)..."
-  docker compose -f "$ROOT_DIR/../docker-compose.yml" up -d postgres-identity postgres-workspace postgres-chat redis >/dev/null
+  docker compose -f "$ROOT_DIR/../docker-compose.yml" up -d postgres-identity postgres-workspace postgres-chat redis kafka >/dev/null
   for port in "${DB_PORTS[@]}"; do
     log "Waiting for localhost:$port ..."
     if ! wait_for_port "127.0.0.1" "$port" 45; then
